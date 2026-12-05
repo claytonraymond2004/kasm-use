@@ -16,26 +16,44 @@ import sys
 from mcp import types
 from mcp.server.lowlevel import Server
 
-from . import __version__, tools
+from . import __version__, tools, policy, guidance
 
 HANDLERS = {name: fn for name, fn, _, _ in tools._TOOLS}
 
-server = Server("kasm", version=__version__, instructions=(
-    "Operate Kasm Workspaces desktops. Typical loop: kasm_start (or reuse a running session "
-    "from kasm_list) -> kasm_look -> act (click/drag/type/key/scroll) -> kasm_look to confirm. "
-    "Never type passwords, MFA codes or payment details; stop and ask the owner to take over. "
-    "Stop at CAPTCHAs and hand them to the owner. Call kasm_stop when done."))
+server = Server("kasm", version=__version__, instructions=guidance.INSTRUCTIONS)
 
 
 @server.list_tools()
 async def list_tools() -> list[types.Tool]:
-    return [types.Tool(name=n, description=d, inputSchema=p) for n, _, d, p in tools._TOOLS]
+    return [types.Tool(name=n, description=d, inputSchema=p) for n, _, d, p in tools._TOOLS
+            if n in policy.current()]
+
+
+@server.list_prompts()
+async def list_prompts() -> list[types.Prompt]:
+    return [types.Prompt(name="kasm-workflow", description="How to use Kasm tools within the active operator policy",
+                        arguments=[types.PromptArgument(name="mode", required=False,
+                            description="desktop (default), files, clipboard, or lifecycle")])]
+
+
+@server.get_prompt()
+async def get_prompt(name: str, arguments: dict[str, str] | None) -> types.GetPromptResult:
+    if name != "kasm-workflow":
+        raise ValueError("Unknown prompt")
+    mode = (arguments or {}).get("mode", "desktop")
+    if mode not in guidance.WORKFLOWS:
+        raise ValueError("Mode must be desktop, files, clipboard or lifecycle")
+    text = (guidance.INSTRUCTIONS + "\nEnabled tools: " + (", ".join(sorted(policy.current())) or "none")
+            + "\n" + guidance.WORKFLOWS[mode])
+    return types.GetPromptResult(description=f"Kasm {mode} workflow", messages=[
+        types.PromptMessage(role="user", content=types.TextContent(type="text", text=text))])
 
 
 @server.call_tool()
 async def call_tool(name: str, arguments: dict):
     if name not in HANDLERS:
         raise ValueError(f"Unknown tool {name}")
+    policy.require(name)
     # The tools are blocking (urllib + sleeps); keep the event loop free.
     result = await asyncio.to_thread(HANDLERS[name], arguments or {})
     if isinstance(result, dict) and result.get("_multimodal"):
@@ -86,7 +104,7 @@ def _http(host: str, port: int) -> None:
         await manager.handle_request(scope, receive, send)
 
     async def health(_request):
-        return JSONResponse({"ok": True, "version": __version__, "tools": len(HANDLERS)})
+        return JSONResponse({"ok": True, "version": __version__, "tools": len(policy.current())})
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -103,7 +121,18 @@ def main() -> None:
     ap.add_argument("--host", default=os.environ.get("KASM_USE_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("KASM_USE_PORT", "8000")))
     ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--enabled-tools", help="Comma-separated tool/group allowlist; default KASM_ENABLED_TOOLS or all")
+    ap.add_argument("--list-tools", action="store_true", help="Print JSON tool schemas, groups and effective selection, then exit without credentials")
     args = ap.parse_args()
+    try:
+        policy.configure(args.enabled_tools)
+    except ValueError as error:
+        ap.error(str(error))
+    if args.list_tools:
+        print(json.dumps({"groups": policy.GROUPS, "enabled": sorted(policy.current()),
+                          "tools": [{"name": n, "description": d, "inputSchema": p}
+                                    for n, _, d, p in tools._TOOLS]}, indent=2))
+        return
     _check_env()
     try:
         if args.transport == "stdio":

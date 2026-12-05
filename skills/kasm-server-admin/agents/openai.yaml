@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kasm Server Admin"
+  short_description: "Manage Kasm MCP lifecycle and tool availability"
+  default_prompt: "Use $kasm-server-admin to configure the requested Kasm tools and verify the server state."

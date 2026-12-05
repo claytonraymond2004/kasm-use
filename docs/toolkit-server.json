@@ -21,6 +21,10 @@
     {
       "name": "KASM_VERIFY_TLS",
       "value": "{{kasm-use-local.verify_tls}}"
+    },
+    {
+      "name": "KASM_ENABLED_TOOLS",
+      "value": "{{kasm-use-local.enabled_tools}}"
     }
   ],
   "secrets": [
@@ -62,13 +66,19 @@
         "transfer_dir": {
           "type": "string",
           "description": "Absolute local directory shared with the MCP container"
+        },
+        "enabled_tools": {
+          "type": "string",
+          "default": "all",
+          "description": "Comma-separated tool/group allowlist, all, or none; restart the server after changes"
         }
       },
       "required": [
         "api_url",
         "user_id",
         "verify_tls",
-        "transfer_dir"
+        "transfer_dir",
+        "enabled_tools"
       ]
     }
   ],

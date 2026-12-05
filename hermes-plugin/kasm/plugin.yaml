@@ -1,7 +1,6 @@
 name: kasm
-version: 0.4.0
+version: 0.6.0
 description: >
-  Operate any Kasm Workspaces session (Chrome, Terminal, desktops) through Kasm's own API:
-  start a session, look at the screen, click, type, press keys, scroll, and stop it.
-  Works with stock Kasm images — nothing is baked into the workspace.
-provides_tools: [kasm_list, kasm_start, kasm_look, kasm_click, kasm_drag, kasm_type, kasm_key, kasm_scroll, kasm_stop]
+  Operate owned KasmVNC and Guacamole RDP workspaces with screen/input,
+  scoped file transfers and text clipboard. KASM_ENABLED_TOOLS selects tools.
+provides_tools: [kasm_list, kasm_start, kasm_look, kasm_click, kasm_drag, kasm_type, kasm_key, kasm_scroll, kasm_stop, kasm_capabilities, kasm_upload, kasm_downloads, kasm_download, kasm_clipboard_set, kasm_clipboard_get]

@@ -1,286 +1,288 @@
 # kasm-use
 
-Public fork of [rchurro/kasm-use](https://github.com/rchurro/kasm-use), retaining the upstream MIT license.
+Let an AI agent see and operate Kasm Workspaces through MCP, using **container desktops
+(KasmVNC) or RDP desktops (Guacamole)**. This public fork of
+[rchurro/kasm-use](https://github.com/rchurro/kasm-use) adds RDP, file transfers,
+bidirectional text clipboard, selectable tools and reusable client skills. MIT licensed.
 
-This fork adds **RDP (Guacamole) screen/input control, UTF-8 text clipboard in both directions,
-and upload/download tools**. Docker images are published to
-`ghcr.io/claytonraymond2004/kasm-use` for Intel/AMD and Apple Silicon hosts.
-See [Docker MCP Toolkit setup](docs/docker-mcp-toolkit.md) for scoped file sharing and on-demand operation.
-The upstream PyPI package does not contain these fork changes. Use this fork's Docker image or install from this repository.
+The agent can start a workspace, take screenshots, click/type/drag/scroll, exchange files
+and text, and destroy its session. The owner can watch or take over in the Kasm dashboard.
+Nothing is baked into container workspaces. RDP file transfer needs Kasm Desktop Service.
 
-RDP requires Kasm 1.19's built-in Guacamole viewer and working workspace login settings.
-RDP file transfer additionally requires the Kasm Desktop Service on the Windows host.
-Browser contexts are isolated, ephemeral, and created only when an RDP desktop is used.
-Clipboard tools never access the host Mac/Windows clipboard.
+- [Quick start and configuration](#quick-start)
+- [All tools and arguments](#tools)
+- [Enable or disable tools](#enable-or-disable-tools)
+- [Client skills and workflow prompts](#client-skills-and-workflow-prompts)
+- [Files and clipboard](#files-and-clipboard)
+- [Start, stop and session ownership](#start-stop-and-session-ownership)
+- [Docker MCP Toolkit](docs/docker-mcp-toolkit.md)
+- [Security, compatibility and troubleshooting](#security-and-compatibility)
+- [Publishing and development](#publishing-and-development)
 
+## Quick start
 
-Let an AI agent use a [Kasm Workspaces](https://kasmweb.com) desktop: start a session, look at the
-screen, click, type, press keys, scroll, and stop it — in plain language, from any MCP client
-(Claude Code, Claude Desktop, OpenCode, Cursor, …) or as a native [Hermes Agent](#hermes-agent) plugin.
+Requirements: Kasm 1.19 (tested with 1.19.0), a dedicated automation user, its UUID, and an
+API key with **Images View**, **User**, **Users Auth Session**, **Sessions View** and
+**Sessions Delete**. Grant that user access to the intended workspaces. Kasm API keys are
+server-wide; the dedicated user does not limit the key's authority. This server restricts
+operations to sessions it started in its own process.
 
-Other Kasm MCP servers manage sessions (start, list, stop). **kasm-use actually uses them**: the agent
-sees the desktop and operates it, like computer-use or browser-use, inside your Kasm.
+Public Docker image: `ghcr.io/claytonraymond2004/kasm-use:latest`, for `linux/arm64` and
+`linux/amd64`. Prefer pinning an image digest after validation. Chromium for RDP is included.
+The upstream PyPI package does **not** contain this fork's additions.
 
-- **Works with stock Kasm images.** Nothing is baked into the workspace; it drives the desktop
-  through Kasm's API and the session's own KasmVNC connection.
-- **You can watch and take over.** Sessions are created as *your* Kasm user, so they show up in
-  your Kasm dashboard. Open one to watch the agent work, or to handle a login or CAPTCHA yourself.
-- **Your Kasm, your key.** You run the server next to your own Kasm. Nothing goes through a third party.
+Create a private environment file outside the checkout and shared transfer folder:
 
-### What's Kasm?
-
-[Kasm Workspaces](https://kasmweb.com) streams disposable desktops and apps to your web browser,
-each running in its own container on a server you control. Click "Chrome" and you get a fresh
-Chrome in a browser tab; close it and it's wiped. kasm-use lets an AI agent sit down at those
-desktops and use them the way a person would.
-
-![Demo: Hermes Agent runs three Kasm sessions in parallel with kasm-use (Chrome, Terminal, Minetest) while the dashboard shows them live](https://raw.githubusercontent.com/rchurro/kasm-use/main/docs/kasm-use-demo.gif)
-
-*Demo (3x speed): Hermes Agent runs a three-session demo with kasm-use. Chrome, Terminal and
-Minetest are started and driven in parallel while the Kasm dashboard shows each one live.*
-
-How the pieces connect:
-
-```mermaid
-flowchart LR
-    agent["AI agent<br/>(any MCP client or Hermes)"] -->|"tool calls:<br/>look, click, type"| ku["kasm-use"]
-    ku -->|"start / list / stop<br/>(API key)"| api["Kasm API"]
-    api -->|"starts container"| desk
-    ku -->|"screenshots + input<br/>(VNC over websocket)"| proxy["Kasm proxy"]
-    you["You, in the<br/>Kasm dashboard"] -->|"watch or take over"| proxy
-    proxy --> desk["Session desktop<br/>(KasmVNC in a container)"]
+```dotenv
+KASM_API_URL=https://kasm.example.com
+KASM_API_KEY=replace-locally
+KASM_API_KEY_SECRET=replace-locally
+KASM_USER_ID=automation-user-uuid
+KASM_VERIFY_TLS=true
+KASM_ENABLED_TOOLS=inventory,sessions,desktop
 ```
 
-## Status: early — testers wanted
+Protect the file (`chmod 600`) and enter real values locally. Do not paste secrets into
+chat or commit them. Docker MCP Toolkit users should use its secret store instead; see
+[the Toolkit recipe and setup](docs/docker-mcp-toolkit.md).
 
-kasm-use works well on the setup it was built on (Kasm 1.19.0 in linuxserver's Docker image;
-Chrome, Terminal and Minetest workspaces; Claude Code and Hermes Agent as clients). It talks to
-parts of Kasm that aren't documented, so other versions and install types are the big unknown.
-If you try it, please [open an issue](https://github.com/claytonraymond2004/kasm-use/issues/new),
-whether it worked or not: your Kasm version, how Kasm is installed, the workspace image and your
-MCP client are the most useful details.
+For a client that launches MCP over stdio, the executable and arguments are:
 
-## Tools
-
-| Tool | What it does |
-| --- | --- |
-| `kasm_list` | Workspaces you can start, and your running sessions |
-| `kasm_start` | Start a workspace (e.g. `Chrome`); returns once the session is running |
-| `kasm_look` | Live screenshot of the session, returned as an image (~1 s) |
-| `kasm_click` | Click at x,y in the latest screenshot's coordinates |
-| `kasm_drag` | Drag from one point to another with the button held (menus, windows, sliders, drag and drop) |
-| `kasm_type` | Type text into the focused field |
-| `kasm_key` | Keys/shortcuts, e.g. `ctrl+l`, `Return`, `Tab` |
-| `kasm_scroll` | Scroll, optionally at a point |
-| `kasm_stop` | Destroy the session and close its browser/clipboard connections |
-| `kasm_capabilities` | Inspect backend, transfer routes, policy and limits |
-| `kasm_upload` | Upload a flat local filename from `KASM_TRANSFER_DIR` (64 MiB max) |
-| `kasm_downloads` | List the workspace Downloads folder or a relative subfolder |
-| `kasm_download` | Download to a new local filename in `KASM_TRANSFER_DIR` |
-| `kasm_clipboard_set` | Send UTF-8 text to the workspace clipboard (1 MiB max) |
-| `kasm_clipboard_get` | Read the latest text copied in the workspace |
-
-## Requirements
-
-- Kasm Workspaces **1.19 or newer** (tested on 1.19.0).
-- A Kasm **API key**: Admin → Settings → Developers → API Keys → Add, then edit its permissions.
-  kasm-use 0.3 needs exactly these five (tested end to end with a key that has only these):
-
-  - **Images View**, **User**, **Users Auth Session** — starting sessions (without them `kasm_start`
-    fails with `Unauthorized`).
-  - **Sessions View** — session status and `kasm_list`.
-  - **Sessions Delete** — `kasm_stop`.
-
-  It no longer calls Kasm's exec API (**Sessions Modify**) or screenshot API (**Session Recordings
-  View**), so you can remove those if you granted them for 0.2 or earlier. A missing permission shows
-  up as `Unauthorized` from the tool that needs it. Read [Security model](#security-model) first:
-  these permissions are server-wide.
-- Your Kasm **user ID**, so sessions belong to you: Admin → Access Management → Users → open your user;
-  the ID is in the page URL.
-- Container workspace images with KasmVNC, or RDP workspaces using Kasm 1.19 Guacamole.
-- Source installs need `python -m playwright install chromium` for RDP. Docker includes Chromium.
-- RDP file transfers need the Kasm Desktop Service and enabled Kasm upload/download policy.
-
-## Configuration
-
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `KASM_API_URL` | yes | e.g. `https://kasm.example.com` |
-| `KASM_API_KEY` / `KASM_API_KEY_SECRET` | yes | the API key pair |
-| `KASM_USER_ID` | yes | the Kasm user sessions are created for |
-| `KASM_VERIFY_TLS` | no | `false` to accept a self-signed Kasm certificate (default `true`) |
-| `KASM_USE_TOKEN` | HTTP only | bearer token clients must send |
-
-## Run it
-
-### Locally (stdio) — the usual way
-
-Your MCP client starts the server itself. With [uv](https://docs.astral.sh/uv/) installed:
-
-```json
-{
-  "mcpServers": {
-    "kasm": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/claytonraymond2004/kasm-use", "kasm-use"],
-      "env": {
-        "KASM_API_URL": "https://kasm.example.com",
-        "KASM_API_KEY": "…",
-        "KASM_API_KEY_SECRET": "…",
-        "KASM_USER_ID": "…"
-      }
-    }
-  }
-}
-```
-
-Claude Code:
-
-```bash
-claude mcp add kasm -e KASM_API_URL=https://kasm.example.com -e KASM_API_KEY=… -e KASM_API_KEY_SECRET=… -e KASM_USER_ID=… -- uvx --from git+https://github.com/claytonraymond2004/kasm-use kasm-use
-```
-
-### As a service (streamable HTTP)
-
-```bash
-docker run -d -p 8000:8000 \
-  -e KASM_API_URL=https://kasm.example.com -e KASM_API_KEY=… -e KASM_API_KEY_SECRET=… \
-  -e KASM_USER_ID=… -e KASM_USE_TOKEN="$(openssl rand -hex 32)" \
+```sh
+docker run --rm -i --env-file /absolute/private/kasm.env \
+  -e KASM_USE_TRANSPORT=stdio \
+  --mount type=bind,src=/absolute/shared-transfer-folder,dst=/transfer \
   ghcr.io/claytonraymond2004/kasm-use:latest
 ```
 
-Clients connect to `http://host:8000/mcp` with the header `Authorization: Bearer <KASM_USE_TOKEN>`.
-Health check: `GET /healthz`. Run **one replica** per Kasm user: the server remembers each
-session's last screenshot size in memory to map click coordinates.
+Configure the client to run `docker` with those arguments as an array, and keep one MCP
+connection for the task. This deployment lets the client start the server automatically.
+For strict manual control, start an HTTP service yourself instead:
 
-Keep it on a private network (LAN, VPN, Tailscale). Anyone with the token can drive your desktops.
-
-### Hermes Agent
-
-```bash
-pip install git+https://github.com/claytonraymond2004/kasm-use  # into Hermes's environment
-cp -r hermes-plugin/kasm ~/.hermes/plugins/kasm
+```sh
+# Add KASM_USE_TOKEN=<a locally generated random token> to the private env file first.
+docker run --rm --name kasm-use -p 127.0.0.1:8000:8000 \
+  --env-file /absolute/private/kasm.env \
+  --mount type=bind,src=/absolute/shared-transfer-folder,dst=/transfer \
+  ghcr.io/claytonraymond2004/kasm-use:latest
 ```
 
-Enable `kasm` under `plugins.enabled`, set the environment variables above, and start a new
-Hermes session (`/new`) so the tools load.
+Connect the client to `http://127.0.0.1:8000/mcp` with
+`Authorization: Bearer <KASM_USE_TOKEN>`. The gateway-based Toolkit setup has its own
+endpoint/token; do not confuse it with direct server HTTP. `GET /healthz` is an
+unauthenticated liveness check reporting version and enabled-tool count.
+No restart policy is installed by these examples. Stop with `docker stop kasm-use`
+after the agent has destroyed its remote sessions.
 
-## Safety
+Source installation: `pip install .` from this checkout, then
+`python -m playwright install chromium` for RDP. Run `kasm-use` for stdio or
+`kasm-use --transport http --host 127.0.0.1 --port 8000`. Python 3.10+ is supported.
+A Linux source install may also need Playwright's browser system dependencies.
 
-An agent with these tools drives a real desktop on your network, so treat it like handing someone
-your mouse and keyboard.
+| Environment variable | Meaning/default |
+| --- | --- |
+| `KASM_API_URL` | Required Kasm HTTPS origin |
+| `KASM_API_KEY`, `KASM_API_KEY_SECRET` | Required API credentials |
+| `KASM_USER_ID` | Required automation user's UUID |
+| `KASM_VERIFY_TLS` | `true`; prefer trusted certificates |
+| `KASM_ENABLED_TOOLS` | `all`; allowlist of tool/group names, or `none` |
+| `KASM_TRANSFER_DIR` | `/transfer`; the only local file-transfer directory |
+| `KASM_USE_TRANSPORT` | `stdio` for source CLI; Docker defaults to `http` |
+| `KASM_USE_HOST`, `KASM_USE_PORT` | Source HTTP defaults `127.0.0.1:8000`; Docker listens on `0.0.0.0:8000` inside the container |
+| `KASM_USE_TOKEN` | Required bearer token for direct HTTP mode |
 
-- **Use throwaway workspaces.** Don't let the agent work in a session that's logged into your
-  real accounts, and don't save passwords in workspace images it uses.
-- **Web pages can talk to the agent.** Text on a page it visits can try to steer it (prompt
-  injection). Keep a human watching for anything that matters.
-- **Traffic comes from your network.** Whatever the agent browses comes from your Kasm host's IP
-  address. Kasm's per-workspace VPN/egress settings can route it elsewhere.
-- The tool descriptions tell the agent never to type passwords, MFA codes or payment details and
-  to hand CAPTCHAs to you, but that is guidance to the model, not enforcement.
+CLI `--transport`, `--host`, `--port` and `--enabled-tools` override their environment defaults.
 
-## Security model
+## Tools
 
-Two Kasm facts shape what kasm-use can and can't promise:
+`session_id` is optional on session tools and otherwise selects the most recently started
+session. **Pass it explicitly when working with multiple desktops.** Only the current
+process's sessions are accepted. Clients may prefix these names with the MCP connection name.
 
-- **A Kasm API key is server-wide, not per user.** Kasm has no way to limit a key to one user.
-  With the permissions above it can see and stop any user's sessions, and **Users Auth Session**
-  ("login on behalf of another user") lets it get a login for any user.
-- **The token `request_kasm` returns is a login for `KASM_USER_ID`, not for one session.** It opens
-  every session that user has (verified on Kasm 1.19.0: a token from one session opened another
-  session of the same user over VNC).
+| Tool | Arguments other than optional `session_id` | Result/use |
+| --- | --- | --- |
+| `kasm_list` | none (no session ID) | Workspace inventory and this process's sessions; inventory alone does not prove launch permission |
+| `kasm_start` | `workspace` (exact name recommended; no session ID) | Starts a desktop and returns its ID; may return a still-starting session |
+| `kasm_look` | `wait_seconds` (default 2) | Live PNG screenshot; use before coordinates and after actions |
+| `kasm_click` | required `x`, `y`; `button=left/right/middle`, `double` | Click in the latest screenshot's coordinate space |
+| `kasm_drag` | required `from_x`, `from_y`, `to_x`, `to_y`; `button` | Drag with button held |
+| `kasm_type` | required `text`; `press_enter` | Type into the focused field; owner handles credentials |
+| `kasm_key` | required `keys` | Shortcut such as `ctrl+l`, `ctrl+v`, `Return`, `Tab`, `Escape` |
+| `kasm_scroll` | `direction`, `amount` (1–30, default 5), `x`, `y` | Scroll; RDP supports vertical scrolling only |
+| `kasm_stop` | none | Destroy an owned remote session and close its local connections |
+| `kasm_capabilities` | none | Backend, workspace transfer routes/policy, limits and enabled tool names |
+| `kasm_upload` | required `local_file`; `filename` | Upload a flat local filename; optional remote name |
+| `kasm_downloads` | `path` (relative folder) | List workspace Downloads |
+| `kasm_download` | required `remote_path`, `local_file` | Download to a new flat local filename |
+| `kasm_clipboard_set` | required `text` | Send text to workspace clipboard; does not paste |
+| `kasm_clipboard_get` | none | Read the latest text copied in the workspace |
 
-So the boundary is kasm-use itself:
+The MCP `tools/list` response supplies authoritative JSON schemas for the enabled tools.
+For the full catalog, groups and effective selection without Kasm credentials:
 
-- **Every tool only acts on sessions this kasm-use process started.** Any other `session_id` (yours,
-  another user's, one from before a restart) is refused, including for `kasm_look` and `kasm_stop`.
-  `kasm_list` only shows kasm-use's own sessions.
-- **The model never sees the API key or any token**, only the fifteen tools.
-- **No exec, no screenshot API.** kasm-use doesn't use Kasm's exec API (which can run commands in a
-  session as root) or its screenshot API, so it doesn't need those permissions.
+```sh
+kasm-use --list-tools
+kasm-use --enabled-tools inventory,sessions,desktop --list-tools
+# Docker equivalent:
+docker run --rm --entrypoint kasm-use ghcr.io/claytonraymond2004/kasm-use:latest --list-tools
+```
 
-What that means for you:
+## Enable or disable tools
 
-- **Treat the API key like an admin credential**, and run kasm-use only on a machine you trust.
-  Anyone who gets the key gets your Kasm, whatever kasm-use's code does.
-- **Give the agent its own Kasm user** and set `KASM_USER_ID` to it. That keeps the agent's sessions
-  and tokens away from your own sessions if something goes wrong in kasm-use. (It is a seatbelt,
-  not a wall: the key itself can still reach every user.)
-- **Kasm's disposability helps, but only so much.** Sessions are thrown away when they end (unless
-  you enable persistent profiles), so nothing an agent does survives the session. The exposure is in
-  sessions that are still running: one that's logged into an account, or that you're working in.
-- **There's no per-action policy yet** (rate limits, blocked keys, "ask the human first"). Input goes
-  straight to VNC once the scope check passes. VNC only sees pixels and keystrokes, so rules like
-  "never type into this window" can't be enforced at this layer.
+Set `KASM_ENABLED_TOOLS` before startup, or pass `--enabled-tools` to the executable.
+Both accept individual names or these comma-separated groups:
 
-## Limitations
+| Group | Tools |
+| --- | --- |
+| `inventory` | `kasm_list`, `kasm_capabilities` |
+| `sessions` | `kasm_start`, `kasm_stop` |
+| `view` | `kasm_look` |
+| `input` | click, drag, type, key, scroll |
+| `desktop` | `view` + `input` |
+| `clipboard-read` | `kasm_clipboard_get` |
+| `clipboard-write` | `kasm_clipboard_set` |
+| `clipboard` | both clipboard directions |
+| `upload` | `kasm_upload` |
+| `download` | `kasm_downloads`, `kasm_download` |
+| `files` | `upload` + `download` |
 
-- **Only sessions kasm-use started, and only until it restarts.** The session tokens live in
-  memory. After a restart, earlier sessions keep running in Kasm but kasm-use won't touch them;
-  stop them from the Kasm dashboard.
-- **Input reports "sent", not "succeeded".** The next screenshot is the confirmation.
-- **CAPTCHAs, passwords, MFA and payments are handed to you.** The tool descriptions tell the agent
-  never to type them; open the session in Kasm and take over.
-- It's slow compared to a local browser tool: every step is a screenshot round trip.
+Examples:
 
-## How it works
+```dotenv
+# Desktop use, no clipboard or file tools:
+KASM_ENABLED_TOOLS=inventory,sessions,desktop
+# Add only uploads and reading copied text:
+KASM_ENABLED_TOOLS=inventory,sessions,desktop,upload,clipboard-read
+# Inventory only (cannot create/adopt a desktop):
+KASM_ENABLED_TOOLS=inventory
+# Explicitly disable everything:
+KASM_ENABLED_TOOLS=none
+```
 
-kasm-use talks to each session's KasmVNC server directly, through Kasm's own proxy
-(`wss://<kasm>/desktop/<id>/vnc/websockify`), with the login token `request_kasm` returns.
-The VNC client is built in and uses only the Python standard library.
+Unset means `all` for compatibility. Empty strings, unknown names and `none` combined
+with other selectors fail startup. Enabling `kasm_start` requires `kasm_stop` for cleanup.
+Other dependencies are explicit: clipboard workflows generally need view/input to copy or
+paste, and no new process can inspect a desktop it did not start.
 
-- **Eyes:** a full framebuffer read over VNC (ZRLE, decoded with `zlib`), returned as PNG.
-  Kasm's screenshot API isn't used for these sessions: it only refreshes while a viewer is
-  connected, so with nobody watching it returns stale frames.
-- **Hands:** VNC pointer and key events. KasmVNC's pointer message is 11 bytes (16-bit button
-  mask plus scroll deltas), not standard RFB's 6.
-- Clicks are given in screenshot pixels and scaled to the desktop's current size, which VNC reports
-  on connect — it changes when someone opens the session and Kasm resizes it to their window.
-- Each tool call opens a short VNC connection and does a round trip before closing, so no input
-  is lost on disconnect. The owner can stay connected at the same time.
+**Disabled tools are omitted from discovery and rejected at dispatch**, even if a client
+remembers a name. The same selection applies to the Hermes plugin. There is no MCP tool
+that lets an agent grant itself more capabilities. Policy is fixed for the running process:
+finish sessions, stop, change configuration, restart, and reconnect clients. Client-side
+allowlists can further narrow availability but cannot re-enable a server-disabled tool.
 
-**What this relies on.** None of this is an official Kasm API; it's how Kasm's own web viewer
-connects, observed on Kasm 1.19.0:
+These are feature controls, not a sandbox or data-loss prevention policy. Desktop input can
+still interact with applications and visible information. Skills instruct agents to respect
+operator restrictions rather than bypassing them through another channel.
 
-- Kasm's proxy accepts the `username` + `session_token` cookies that `request_kasm` returns, and
-  requires an `Origin` header matching the Kasm host.
-- Behind the proxy, KasmVNC offers VNC authentication and accepts an empty password (the proxy
-  has already authenticated you).
-- KasmVNC's pointer message is 11 bytes (visible in its open-source web client).
+The optional local maintainer helper offers `tools list`, `tools enable <names/groups>`,
+`tools disable <names/groups>` and `tools set <names/groups>` while stopped. It synchronizes
+server policy, Toolkit gateway selection and Codex's allowlist. See that deployment's README;
+the helper is separate from the `kasm-use` executable.
 
-A Kasm update or a different install type could change any of these. If kasm-use stops
-connecting, that's the likely cause, and an issue with your Kasm version and install type helps.
+## Client skills and workflow prompts
 
-## License
+The server sends MCP initialization instructions automatically. Clients supporting MCP
+prompts can request **`kasm-workflow`** with `mode=desktop`, `files`, `clipboard` or
+`lifecycle` (default `desktop`). The prompt includes the current enabled-tool list and
+operational guidance; it does not enable tools or perform actions. Some gateways/clients
+only expose tools; use the portable skills or this README in that case.
 
-MIT
+Two portable [Agent Skills](skills/) are included:
 
+- [kasm-workspaces](skills/kasm-workspaces/SKILL.md): session workflow, screen/input,
+  file transfer, clipboard and cleanup.
+- [kasm-server-admin](skills/kasm-server-admin/SKILL.md): deployment discovery,
+  tool selection, on-demand lifecycle and updates.
 
-## Fork implementation notes
+Copy the skill folders into a skill directory supported by your harness, or use:
 
-Container screenshots/input retain the upstream direct KasmVNC transport. A separate persistent
-VNC receiver retains clipboard updates across MCP calls. RDP uses Playwright in one dedicated
-worker thread and Kasm's deployed Guacamole viewer, with an isolated browser context per session.
-No Guacamole or Kasm JavaScript is copied into this repository. Changes to Kasm's viewer may
-require adapter updates. Horizontal RDP wheel scrolling is not supported.
+```sh
+python3 scripts/install_skills.py --target /absolute/path/to/client/skills
+# Codex's personal skill directory in this deployment:
+python3 scripts/install_skills.py --target ~/.codex/skills
+```
 
-Transfers use authenticated Kasm proxy routes and Dropzone-compatible 10 MB upload chunks.
-Files are limited to 64 MiB per operation; text clipboard is limited to 1 MiB. Kasm policy may impose
-smaller limits. Downloads never overwrite existing local files. Local filenames are restricted to
-one directory, and traversal, symlinks, special files and HTTP redirects are rejected.
-Remote paths are relative to the workspace's Downloads directory, not arbitrary remote paths.
-A successful upload means Kasm accepted it; use the workspace or a download hash to verify content.
+The installer refuses existing destinations rather than overwriting customizations. Reconnect
+or restart the client as required to discover new skills. Clients without Agent Skills can
+load the Markdown instructions as project guidance. Skills do not register an MCP connection,
+install the server, inject credentials, or grant additional authority.
 
-Call `kasm_look` before copying text, then `kasm_clipboard_get`. Clipboard reads return the latest
-received copy event, which may be older than the current application selection. RDP connections
-must remain open while copying. If a clipboard connection closes, look again and repeat Copy.
-Sending clipboard text does not paste it; use the appropriate paste shortcut in the workspace.
-Restarting the MCP process forgets session ownership. Destroy sessions with `kasm_stop` before
-stopping the local server; otherwise remove them from the Kasm dashboard.
+The Hermes integration lives in `hermes-plugin/kasm`; install this fork's Python package,
+copy that plugin to your Hermes plugins directory and configure the environment. Its
+registered tool subset follows `KASM_ENABLED_TOOLS` at process startup.
 
-The inherited Docker workflow builds and publishes on every main-branch push (including a merged PR), producing
-`latest` and a `sha-<short-commit>` tag. `v*` tags also publish a version tag.
-The workflow builds images; containers run only when a local MCP client starts them.
-The inherited PyPI workflow must remain disabled in this fork; it targets the upstream package identity.
-The Tests workflow runs regression tests on pushes and pull requests. The repository also includes
-`tests/browser_smoke.py` for checking Chromium inside a built image.
+## Files and clipboard
+
+Mount only an explicit transfer folder, not your home directory. Never put credentials in it.
+Uploads use flat local filenames and arrive in the workspace upload folder (typically
+`~/Uploads` on Linux; Windows depends on Kasm Desktop Service settings). To download, save
+output into the workspace's **Downloads** folder, call `kasm_downloads`, then select a relative
+`remote_path` and a new local filename. Files are limited to **64 MiB** per operation;
+uploads use 10 MB chunks and both directions return SHA-256. Downloads never overwrite.
+Traversal, symlinks, special files and HTTP redirects are rejected.
+
+Clipboard is **UTF-8 text only, up to 1 MiB**. It never reads or writes the host OS clipboard.
+Agent to workspace: set text, focus the target, paste, verify with a screenshot.
+Workspace to agent: look to establish the connection, select and copy the relevant text,
+then get it. Reads return the latest received event and may be stale. If the connection
+closes, look and copy again. Do not dump unrelated clipboard text or send credentials.
+Kasm policy may impose smaller limits or disable either transfer/clipboard direction.
+
+## Start, stop and session ownership
+
+1. Start the local container/gateway when needed, and connect one MCP client session.
+2. List workspaces, start the requested one, and retain its `session_id`.
+3. Look → act → look. Check actual results, not just input acknowledgements.
+4. Call `kasm_stop` for each remote session before stopping the local process.
+5. Stop the local container/gateway and verify it is no longer running.
+
+Stopping the local server does **not** destroy remote desktops or shut down RDP hosts.
+Session credentials and ownership live only in memory. A restart or Toolkit client-session
+replacement loses ownership, leaving old sessions for cleanup in the Kasm dashboard.
+Do not attempt to adopt another process's sessions. Do not assume closing the client cleans
+up remote sessions. An explicit request to keep a session should be reported with its ID
+and the need for dashboard cleanup after stopping the server.
+
+## Security and compatibility
+
+- Tested on Kasm 1.19.0: Forescout container desktops, Chrome and Windows RDP desktops.
+  Guacamole access uses Kasm's deployed viewer through an isolated ephemeral Playwright
+  context. VNC uses the session's authenticated WebSocket proxy. No browser state is persisted.
+- Session routes/viewer internals are not a stable public API; Kasm updates may require changes.
+  RDP needs valid workspace login settings; file transfer additionally needs Kasm Desktop Service.
+- API permissions are server-wide. Protect the API key as an administrative credential.
+  Tools only operate on owned sessions, but that is an application boundary, not key scoping.
+- Keep TLS verification enabled. Anyone holding the HTTP token can use its enabled tools.
+  Keep HTTP bound/published to loopback or an appropriately secured private connection.
+- Web pages and application content are untrusted. Owner takeover is required for credentials,
+  MFA, payment details and CAPTCHAs. The instructions guide agents; they do not enforce intent.
+
+| Symptom | Check |
+| --- | --- |
+| Tool absent or disabled | Effective selection, gateway/client allowlists; restart/reconnect after changing policy |
+| Session not owned | Same process/client session? Use a newly started session; clean old ones in the dashboard |
+| Session still starting / proxy 502 or 503 | Reuse the returned ID and allow bounded readiness retries; do not create duplicates |
+| RDP screen fails | Kasm 1.19 Guacamole route, workspace login and Chromium availability |
+| RDP files unavailable | Kasm Desktop Service registration and upload/download policy |
+| Clipboard empty/stale | Look, select the requested text, Copy again, then Get on the same connection |
+| Input went to the wrong window | Inspect screenshot and focus the intended field; startup windows can steal focus |
+| File exists locally | Choose a new download filename; overwrites are intentionally refused |
+
+## Publishing and development
+
+Every push/merge to `main` builds public GHCR images for both architectures, tagged `latest`
+and `sha-<short-commit>`. `v*` tags also publish a version tag. The Docker workflow builds
+**images**, not always-running containers. Running installations update only when their
+operator pulls/re-pins and restarts. Keep the inherited PyPI workflow disabled in this fork;
+it targets the upstream distribution identity. PRs run tests without publishing images.
+
+```sh
+pip install -e . pytest
+pytest -q
+# Browser smoke test inside a built image:
+docker run --rm -i --entrypoint python ghcr.io/claytonraymond2004/kasm-use:latest - < tests/browser_smoke.py
+```
+
+The test suite covers scope, transfers, clipboard handling, RDP adapter invariants and real
+stdio MCP tool-policy/prompt behavior. Live lab validation is separate from unit tests.
+Keep API secrets, screenshots, browser state, lab addresses and test output out of commits.
