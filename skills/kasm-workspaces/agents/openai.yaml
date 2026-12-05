@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kasm Workspaces"
+  short_description: "Use Kasm desktops, files and text clipboard"
+  default_prompt: "Use $kasm-workspaces to complete the requested development or testing task in Kasm."

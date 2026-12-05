@@ -35,7 +35,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import vnc, guac, transfers
+from . import vnc, guac, transfers, policy
 
 TOOLSET = "kasm"
 _REQUIRED_ENV = ["KASM_API_URL", "KASM_API_KEY", "KASM_API_KEY_SECRET", "KASM_USER_ID"]
@@ -129,7 +129,7 @@ def _session(kid: str):
     for attempt in range(5):
         try:
             with _CLIPBOARD_LOCK:
-                if kid not in _CLIPBOARDS:
+                if kid not in _CLIPBOARDS and policy.current().intersection(policy.GROUPS['clipboard']):
                     _CLIPBOARDS[kid] = vnc.Clipboard(*params)
             return vnc.Session(*params)
         except ConnectionError as e:
@@ -336,6 +336,7 @@ def kasm_capabilities(args, **kw):
         settings = settings if isinstance(settings, dict) else {}
         ports = status.get("port_map") or {}
         return _ok(session_id=kid, backend="guacamole" if guacamole else "kasmvnc",
+                   enabled_tools=sorted(policy.current()),
                    agent_installed=status.get("agent_installed"),
                    uploads=bool(ports.get("uploads")) and (not guacamole or bool(status.get("agent_installed"))) and settings.get("allow_kasm_uploads") is not False,
                    downloads=bool(ports.get("downloads") or ports.get("vnc")) and (not guacamole or bool(status.get("agent_installed"))) and settings.get("allow_kasm_downloads") is not False,
@@ -498,10 +499,18 @@ def _available() -> bool:
 
 def register(ctx) -> None:
     """Hermes Agent plugin entry point (see hermes-plugin/)."""
+    def guard(name, handler):
+        def guarded(args, **kw):
+            policy.require(name)
+            return handler(args, **kw)
+        return guarded
+
     for name, handler, description, params in _TOOLS:
+        if name not in policy.current():
+            continue
         ctx.register_tool(
             name=name, toolset=TOOLSET,
             schema={"name": name, "description": description, "parameters": params},
-            handler=handler, check_fn=_available, requires_env=_REQUIRED_ENV,
+            handler=guard(name, handler), check_fn=_available, requires_env=_REQUIRED_ENV,
             description=description, emoji="🖥️",
         )

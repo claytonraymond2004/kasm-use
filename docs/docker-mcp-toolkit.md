@@ -10,6 +10,8 @@ The recipe includes:
 - `longLived: true` so session ownership and RDP/clipboard connections survive tool calls.
 - `KASM_USE_TRANSPORT=stdio`.
 - Configuration variables `KASM_API_URL`, `KASM_USER_ID`, `KASM_VERIFY_TLS=true`.
+- `KASM_ENABLED_TOOLS` from the profile's `enabled_tools` string (set it explicitly
+  to `all` or a selection such as `inventory,sessions,desktop`).
 - Docker MCP secrets for `KASM_API_KEY` and `KASM_API_KEY_SECRET`.
 - One explicit writable host folder mounted at `/transfer`; `KASM_TRANSFER_DIR=/transfer`.
 
@@ -40,6 +42,29 @@ to prevent that harness from launching Docker automatically.
 Stopping a container does **not** destroy remote Kasm desktops. A new MCP process cannot
 adopt sessions from a previous process. Remove leftovers through the Kasm dashboard.
 Do not configure a Docker restart policy, launch agent, or login item for this server.
+
+## Tool selection and skills
+
+Version 0.6 adds server-enforced tool selection. While the dedicated gateway is stopped,
+set the `enabled_tools` profile setting, for example:
+
+```sh
+docker mcp profile config YOUR_PROFILE --set 'kasm-use-local.enabled_tools="inventory,sessions,desktop"'
+```
+
+Restart the gateway and reconnect clients. Disabled tools disappear from discovery and
+direct calls are rejected by kasm-use. This takes precedence over a client's allowlist.
+If the gateway uses `--tools`, keep it consistent with the server's selected names.
+See the [README's groups and individual tool names](../README.md#enable-or-disable-tools).
+Close remote sessions before restarting; ownership cannot be recovered afterward.
+
+The optional local maintainer helper instead stores a literal `KASM_ENABLED_TOOLS` selection
+in its recipe and synchronizes the gateway and Codex allowlists. Use its `tools` command
+or Configure Kasm Tools launcher; do not also add a second policy environment entry.
+
+[Portable skills](../skills/) teach compatible harnesses the workflows. Direct MCP clients
+can also request the `kasm-workflow` prompt. Prompt forwarding depends on the gateway/client;
+the skills and README remain usable if only tools are exposed.
 
 ## Updates and publishing
 
