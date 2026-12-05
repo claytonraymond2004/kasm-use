@@ -105,10 +105,13 @@ def main() -> None:
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args()
     _check_env()
-    if args.transport == "stdio":
-        asyncio.run(_stdio())
-    else:
-        _http(args.host, args.port)
+    try:
+        if args.transport == "stdio":
+            asyncio.run(_stdio())
+        else:
+            _http(args.host, args.port)
+    finally:
+        tools.shutdown()
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@ import json
 import os
 
 os.environ.setdefault("KASM_API_URL", "https://kasm.invalid")
-os.environ.setdefault("KASM_API_KEY", "k")
-os.environ.setdefault("KASM_API_KEY_SECRET", "s")
+os.environ.setdefault("KASM_API_KEY", "test-api-key")
+os.environ.setdefault("KASM_API_KEY_SECRET", "test-api-secret")
 os.environ.setdefault("KASM_USER_ID", "u")
 
 import pytest
