@@ -2,3 +2,7 @@
 .venv
 dist
 **/__pycache__
+.local
+.pytest_cache
+tests
+.git*

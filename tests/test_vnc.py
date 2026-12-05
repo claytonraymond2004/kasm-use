@@ -55,3 +55,30 @@ def test_drag_holds_button_while_moving_then_releases(monkeypatch):
     assert [m[1] for m in sent[2:-1]] == [1, 1, 1, 1]        # held through every step
     assert sent[-2][2:4] == (50, 30)                         # last step reaches the target
     assert sent[-1][1:4] == (0, 50, 30)                      # release at the target
+
+
+def test_binary_clipboard_utf8_wire_format(monkeypatch):
+    sent = []
+    s = vnc.Session.__new__(vnc.Session)
+    s.ws = type('W', (), {'send': lambda self,b:sent.append(b)})()
+    monkeypatch.setattr(s,'sync',lambda:None)
+    s.clipboard_set('héllo ✓')
+    data = 'héllo ✓'.encode()
+    assert sent == [bytes([180,1,10])+b'text/plain'+struct.pack('>I',len(data))+data]
+
+
+def test_receive_binary_clipboard_and_size_bound():
+    import io
+    import pytest
+    def session(payload):
+        s = vnc.Session.__new__(vnc.Session)
+        stream = io.BytesIO(payload)
+        s.ws = type('W', (), {'read':lambda self,n:stream.read(n),'send':lambda self,b:None})()
+        return s
+    data='copied ✓'.encode()+b'\0'
+    packet=bytes([180,1])+struct.pack('>I',7)+bytes([10])+b'text/plain'+struct.pack('>I',len(data))+data
+    s=session(b'\xfd'+struct.pack('>I',3)+b'new'+b'\xfe'+struct.pack('>I',3)+b'old'+packet+b'\x00\x00\x00\x00')  # empty framebuffer update terminates sync
+    assert s.clipboard_get() == 'copied ✓'
+    oversized=bytes([180,1])+bytes(4)+bytes([10])+b'text/plain'+struct.pack('>I',1048577)
+    with pytest.raises(ValueError,match='1 MiB'):
+        session(oversized).clipboard_get()

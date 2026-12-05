@@ -1,0 +1,79 @@
+{
+  "name": "kasm-use-local",
+  "title": "Kasm Use \u2014 desktops, RDP and transfers",
+  "description": "Operate Kasm desktops for development and Forescout Console testing. Start and stop using the local MCP controls.",
+  "type": "server",
+  "image": "ghcr.io/claytonraymond2004/kasm-use:latest",
+  "longLived": true,
+  "env": [
+    {
+      "name": "KASM_USE_TRANSPORT",
+      "value": "stdio"
+    },
+    {
+      "name": "KASM_API_URL",
+      "value": "{{kasm-use-local.api_url}}"
+    },
+    {
+      "name": "KASM_USER_ID",
+      "value": "{{kasm-use-local.user_id}}"
+    },
+    {
+      "name": "KASM_VERIFY_TLS",
+      "value": "{{kasm-use-local.verify_tls}}"
+    }
+  ],
+  "secrets": [
+    {
+      "name": "kasm-use-local.api_key",
+      "env": "KASM_API_KEY",
+      "example": "Kasm API key"
+    },
+    {
+      "name": "kasm-use-local.api_key_secret",
+      "env": "KASM_API_KEY_SECRET",
+      "example": "Kasm API key secret"
+    }
+  ],
+  "config": [
+    {
+      "name": "kasm-use-local",
+      "description": "Kasm connection settings; enter API credentials under Secrets.",
+      "type": "object",
+      "properties": {
+        "api_url": {
+          "type": "string",
+          "description": "Kasm HTTPS URL",
+          "default": "https://kasm.example.com"
+        },
+        "user_id": {
+          "type": "string",
+          "description": "Kasm automation user's UUID"
+        },
+        "verify_tls": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "default": "true",
+          "description": "Validate the Kasm TLS certificate"
+        },
+        "transfer_dir": {
+          "type": "string",
+          "description": "Absolute local directory shared with the MCP container"
+        }
+      },
+      "required": [
+        "api_url",
+        "user_id",
+        "verify_tls",
+        "transfer_dir"
+      ]
+    }
+  ],
+  "readme": "https://github.com/claytonraymond2004/kasm-use",
+  "volumes": [
+    "{{kasm-use-local.transfer_dir}}:/transfer:rw"
+  ]
+}

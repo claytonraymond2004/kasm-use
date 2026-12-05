@@ -290,7 +290,8 @@ class Session:
     KEY_DELAY = 0.03  # KasmVNC drops keys sent back-to-back with no gap
 
     def __init__(self, api_url: str, vnc_path: str, username: str, session_token: str, ctx: ssl.SSLContext):
-        host = urllib.parse.urlsplit(api_url).hostname
+        host = urllib.parse.urlsplit(api_url).netloc
+        self.clipboard = None
         self.ws = _WebSocket(f"wss://{host}/{vnc_path.strip('/')}/websockify",
                              {"Cookie": f"username={username}; session_token={session_token}",
                               "Origin": f"https://{host}"}, ctx)
@@ -377,7 +378,27 @@ class Session:
             elif msg == 2:  # Bell
                 continue
             elif msg == 3:  # ServerCutText
-                ws.read(struct.unpack(">3xI", ws.read(7))[0])
+                length = struct.unpack(">3xI", ws.read(7))[0]
+                if length > 1048576:
+                    raise ValueError("Clipboard exceeds 1 MiB")
+                self.clipboard = ws.read(length).decode("utf-8", errors="replace")
+            elif msg in (253, 254):  # Kasm shared-session client join/leave notification
+                length = struct.unpack(">I", ws.read(4))[0]
+                if length > 65536:
+                    raise ValueError("Kasm connection notification exceeds limit")
+                ws.read(length)
+            elif msg == 180:  # KasmVNC binary clipboard, one or more MIME items
+                total = 0
+                for _ in range(ws.read(1)[0]):
+                    ws.read(4)  # clipboard operation ID
+                    mime = ws.read(ws.read(1)[0]).decode("ascii", errors="replace")
+                    length = struct.unpack(">I", ws.read(4))[0]
+                    total += length
+                    if total > 1048576:
+                        raise ValueError("Clipboard exceeds 1 MiB")
+                    data = ws.read(length)
+                    if mime == "text/plain":
+                        self.clipboard = data.removesuffix(b"\0").decode("utf-8", errors="replace")
             else:
                 raise ConnectionError(f"unexpected VNC message {msg}")
 
@@ -432,3 +453,61 @@ class Session:
     def type(self, text: str) -> None:
         for ch in text:
             self.combo([char_keysym(ch)])
+
+    def clipboard_set(self, text: str) -> None:
+        data = text.encode("utf-8")
+        mime = b"text/plain"
+        self.ws.send(bytes([180, 1, len(mime)]) + mime + struct.pack(">I", len(data)) + data)
+        self.sync()
+
+    def clipboard_get(self) -> str:
+        self.sync()
+        if self.clipboard is None:
+            raise RuntimeError("No remote clipboard received. Copy text in the workspace and retry.")
+        return self.clipboard
+
+
+class Clipboard:
+    """Persistent text receiver with a small framebuffer round trip as keepalive."""
+    def __init__(self, *args):
+        import threading
+        self.session = Session(*args)
+        self.lock = threading.RLock()
+        self.stopped = threading.Event()
+        self.error = None
+        try:
+            self.session.sync()  # finish initial server setup before clipboard operations
+        except BaseException:
+            self.session.ws.close()
+            raise
+        self.thread = threading.Thread(target=self._receive, daemon=True, name="kasm-clipboard")
+        self.thread.start()
+
+    def _receive(self):
+        while not self.stopped.wait(5):
+            try:
+                with self.lock:
+                    self.session.sync()
+            except Exception as e:
+                self.error = e
+                self.session.ws.close()
+                return
+
+    def _check(self):
+        if self.error:
+            raise ConnectionError("Clipboard receiver disconnected.")
+
+    def get(self):
+        with self.lock:
+            self._check()
+            return self.session.clipboard_get()
+
+    def set(self, text):
+        with self.lock:
+            self._check()
+            self.session.clipboard_set(text)
+
+    def close(self):
+        self.stopped.set()
+        self.session.ws.close()
+        self.thread.join(timeout=2)
