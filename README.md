@@ -279,7 +279,7 @@ Restarting the MCP process forgets session ownership. Destroy sessions with `kas
 stopping the local server; otherwise remove them from the Kasm dashboard.
 
 The inherited Docker workflow builds and publishes on every main-branch push (including a merged PR), producing
-`latest`, `main`, and an immutable `sha-<full-commit>` tag. `v*` tags also publish a version tag.
+`latest` and a `sha-<short-commit>` tag. `v*` tags also publish a version tag.
 The workflow builds images; containers run only when a local MCP client starts them.
 The inherited PyPI workflow must remain disabled in this fork; it targets the upstream package identity.
 The Tests workflow runs regression tests on pushes and pull requests. The repository also includes
